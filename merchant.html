@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>learnOVA Merchant</title>
+<style>:root{--card:#132337;--mute:#8ea6bf;--amber:#0a78cc;--orange:#33aefd;color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0b1622;color:#f1f7ff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;max-width:680px;margin:0 auto}
+h1{font-size:24px;margin:8px 0 14px}h2{font-size:18px;margin:22px 0 8px}.mute{color:var(--mute);font-size:13px}.card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px}
+input,textarea{width:100%;background:#1b3049;border:0;border-radius:12px;color:#fff;font:inherit;padding:12px;margin:6px 0}
+button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:11px 16px;cursor:pointer;background:#1b3049;color:#f1f7ff}button.pri{background:var(--amber);color:#fff}button.ok{background:#2f7a4f;color:#fff}button.no{background:#8a3a2a;color:#fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fff}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.tag{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#0c3a63;color:var(--orange)}
+</style></head><body><h1>learnOVA Merchant</h1><div id="app"></div>
+<script>
+var tok=localStorage.getItem('ln_token'),app=document.getElementById('app');
+function h(t,a,k){var e=document.createElement(t);for(var x in a||{}){if(x==='text')e.textContent=a[x];else if(x==='on')e.onclick=a[x];else e.setAttribute(x,a[x])}(k||[]).forEach(function(c){e.appendChild(c)});return e}
+function api(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(tok||'')},body:JSON.stringify(b||{})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Error');return j})})}
+function login(msg){
+  app.textContent='';var e=h('input',{type:'email',placeholder:'Email','aria-label':'Email'}),p=h('input',{type:'password',placeholder:'Password','aria-label':'Password'}),m=h('div',{class:'mute',role:'alert',text:msg||''});
+  app.appendChild(h('div',{class:'card'},[e,p,m,h('button',{class:'pri',text:'Sign in',on:function(){
+    fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:e.value,password:p.value})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})})
+      .then(function(j){tok=j.token;localStorage.setItem('ln_token',tok);localStorage.setItem('ln_uid',j.id);load()}).catch(function(x){m.textContent=x.message})}})]));
+}
+function load(){api('/api/merchant/queue').then(draw).catch(function(x){login(/Merchant only|Sign in/.test(x.message)?'Sign in with your merchant account. The admin must make your account a merchant first.':x.message)})}
+function draw(d){
+  app.textContent='';
+  var n=h('input',{placeholder:'Name learners will see, e.g. Kofi Cash','aria-label':'Merchant name'}),i=h('textarea',{rows:'2',placeholder:'How you pay and how fast, e.g. MTN MoMo or bank transfer, usually within an hour','aria-label':'How you pay'});
+  n.value=d.profile.name||'';i.value=d.profile.info||'';
+  app.appendChild(h('div',{class:'card'},[h('b',{text:'Your merchant profile'}),h('div',{class:'mute',text:'Learners choose a merchant by this name when they cash out. You only appear once you set a name.'}),n,i,
+    h('button',{class:'pri',text:'Save profile',on:function(){api('/api/merchant/profile',{name:n.value,info:i.value}).then(function(){alert('Saved');load()}).catch(function(e){alert(e.message)})}})]));
+  app.appendChild(h('h2',{text:'Cash out requests offered to you'}));
+  if(!d.list.length)app.appendChild(h('p',{class:'mute',text:'No requests yet.'}));
+  d.list.sort(function(a,b){return (a.status==='pending'?0:1)-(b.status==='pending'?0:1)||b.at-a.at}).forEach(function(x){
+    var note=h('input',{placeholder:'Note to learner (optional)','aria-label':'Note'});
+    function dec(st){api('/api/merchant/payout',{code:x.code,status:st,note:note.value}).then(load).catch(function(e){alert(e.message)})}
+    var k=[h('b',{text:x.code+' - $'+x.amount}),h('div',{class:'mute',text:'For '+x.learner+' - '+new Date(x.at).toLocaleString()}),h('div',{text:'Send to: '+x.details}),h('span',{class:'tag',text:x.status==='paid'?'Paid':x.status==='rejected'?'Rejected':'Waiting for you'})];
+    if(x.status==='pending'){k.push(note);k.push(h('div',{class:'row'},[h('button',{class:'ok',text:'I have sent the money',on:function(){if(confirm('Confirm you sent $'+x.amount+' to this learner?'))dec('paid')}}),h('button',{class:'no',text:'Cannot pay this',on:function(){dec('rejected')}})]))}
+    app.appendChild(h('div',{class:'card'},k));
+  });
+}
+if(tok)load();else login();
+</script></body></html>
