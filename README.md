@@ -113,3 +113,14 @@ Alert emails include an **Open admin page** button when `APP_URL` is set (Render
 ## Course videos
 Each course page has a **Watch and learn** section with YouTube videos. Tapping one opens a player inside the app, and **Back to course** returns the learner to where they were. Videos they open are marked **Watched** on that device. Thumbnails come from YouTube.
 To change the videos, edit the `VID` list in `public/index.html` (course id, then pairs of `[YouTube video id, title]`). The video id is the part after `v=` in a YouTube link. Some owners switch off embedding, so each player also has an **Open on YouTube** link. The assistant is named **OVA**.
+
+## Deeper courses
+Every course now has 4 levels (Beginner, Intermediate, Advanced, Mastery) with 10 topics each, written in simple language, plus a practical and a test. The topics live in the `D` list in `public/index.html`. The newest ones are in the `MORE` list, which is added to the courses when the page loads.
+
+## Classes (teachers and students)
+In **Community**, the **Classes** tab lets any signed in user be a teacher:
+- **Create a class** gives the teacher a 6 character code, such as `K7M 4QX`.
+- Students tap **Join with a code**. Spaces, dashes and lowercase letters are fine.
+- Each class has a **Board** (the teacher posts announcements and assignments with an optional due date), a class **Chat**, and for the teacher a **Students** page.
+- Teachers can remove students, close a class to new students, make a new code (the old one stops working) or delete the class. Students can leave. A teacher can run up to 10 classes and a class holds up to 200 students.
+- Class chat messages have a **Report** button. Reports reach the admin page with the other reports.
