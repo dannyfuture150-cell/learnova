@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>learnOVA Admin</title>
+<style>
+:root{--bg:#0b1622;--card:#132337;--text:#f1f7ff;--mute:#8ea6bf;--amber:#0a78cc;--orange:#33aefd;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;max-width:900px;margin:0 auto}
+h1{font-size:24px;margin:8px 0 14px}.mute{color:var(--mute);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px}
+.stat,.card{background:var(--card);border-radius:18px;padding:16px}.stat b{font-size:26px;display:block}
+.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:10px 16px;cursor:pointer;background:#1b3049;color:var(--text)}
+button.on,button.pri{background:var(--amber);color:#fff}button.ok{background:#2f7a4f;color:#fff}button.no{background:#8a3a2a;color:#fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fff}
+input,textarea{width:100%;background:#1b3049;border:0;border-radius:12px;color:#fff;font:inherit;padding:12px;margin:6px 0}
+.card{margin-bottom:12px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+pre{white-space:pre-wrap;word-break:break-word;font:inherit;margin:8px 0}
+.tag{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;background:#0c3a63;color:var(--orange)}
+</style></head><body>
+<h1>learnOVA Admin</h1><div id="app"></div>
+<script>
+var N={'1': 'Web Design Basics', '2': 'Python and Bug Fixing', '3': 'Digital and Affiliate Marketing', '4': 'Freelancing 101', '5': 'Trading and Crypto', '6': 'AI Tools and Prompt Engineering', '7': 'Smarter Bet Slips: Managing Risk', '11': 'Business Administration', '12': 'Safety and Security', '13': 'Excel for Work', '14': 'Content Creation and Design', '15': 'Selling Online and Network Marketing', '16': 'Financial Literacy', '21': 'Master French', '22': 'Master Chinese'};
+var LV=['Beginner','Intermediate','Advanced','Mastery'],tok=localStorage.getItem('ln_token'),D=null,tab='deposits',app=document.getElementById('app');
+function h(t,a,k){var e=document.createElement(t);for(var x in a||{}){if(x==='text')e.textContent=a[x];else if(x==='on')e.onclick=a[x];else e.setAttribute(x,a[x])}(k||[]).forEach(function(c){e.appendChild(c)});return e}
+function api(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(tok||'')},body:JSON.stringify(b||{})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Error');return j})})}
+function login(msg){
+  app.textContent='';var e=h('input',{type:'email',placeholder:'Admin email','aria-label':'Email'}),p=h('input',{type:'password',placeholder:'Password','aria-label':'Password'}),m=h('div',{class:'mute',role:'alert',text:msg||''});
+  app.appendChild(h('div',{class:'card'},[e,p,m,h('button',{class:'pri',text:'Sign in',on:function(){
+    fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:e.value,password:p.value})}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})})
+      .then(function(j){tok=j.token;localStorage.setItem('ln_token',tok);localStorage.setItem('ln_uid',j.id);load()}).catch(function(x){m.textContent=x.message})}})]));
+}
+function load(){api('/api/admin/overview').then(function(d){D=d;draw()}).catch(function(x){login(/Admin only|Sign in/.test(x.message)?'Sign in with the admin account (ADMIN_EMAIL).':x.message)})}
+function title(k){var a=k.split(':');return (N[a[0]]||'Course '+a[0])+' - '+(LV[a[1]]||'Level')+' - topic '+(+a[2]+1)}
+function draw(){
+  app.textContent='';var s=D.stats;
+  app.appendChild(h('div',{class:'grid'},[['Learners',s.users],['Course purchases',s.purchases],['Referrals',s.referrals],['Booking requests',s.requests],['Practicals to review',s.pending],['Deposits to approve',s.pendingDeposits]].map(function(x){return h('div',{class:'stat'},[h('b',{text:x[1]}),h('span',{class:'mute',text:x[0]})])})));
+  app.appendChild(h('div',{class:'tabs'},['deposits','market','reports','live','payouts','practicals','bookings','learners','jobs'].map(function(t){return h('button',{class:t===tab?'on':'',text:t[0].toUpperCase()+t.slice(1),on:function(){tab=t;draw()}})})));
+  if(tab==='jobs'){
+    var J=D.jobs.slice().sort(function(a,b){return (a.status==='pending'?0:1)-(b.status==='pending'?0:1)||b.at-a.at});
+    if(!J.length)app.appendChild(h('p',{class:'mute',text:'No work posts yet.'}));
+    J.forEach(function(x){
+      function dec(st){api('/api/admin/job',{code:x.code,status:st}).then(load).catch(function(e){alert(e.message)})}
+      app.appendChild(h('div',{class:'card'},[h('b',{text:x.title+' - '+(x.budget||'no budget')}),h('div',{class:'mute',text:(x.email||'')+' - contact: '+(x.contact||'none')}),h('pre',{text:x.desc}),h('span',{class:'tag',text:x.status}),h('div',{class:'row'},[h('button',{class:'ok',text:'Approve',on:function(){dec('approved')}}),h('button',{class:'no',text:'Reject',on:function(){dec('rejected')}})])]));
+    });
+  }
+  if(tab==='payouts'){
+    var Y=D.payouts.slice().sort(function(a,b){return (a.status==='pending'?0:1)-(b.status==='pending'?0:1)||b.at-a.at});
+    if(!Y.length)app.appendChild(h('p',{class:'mute',text:'No cash out requests yet.'}));
+    Y.forEach(function(x){
+      var n=h('input',{placeholder:'Note to learner (optional)','aria-label':'Note'});
+      function dec(st){api('/api/admin/payout',{code:x.code,status:st,note:n.value}).then(load).catch(function(e){alert(e.message)})}
+      var k=[h('b',{text:x.code+' - $'+x.amount+(x.ghs?' = GH\u00a2'+x.ghs.toFixed(2)+' at '+x.rate:'')}),h('div',{class:'mute',text:x.email+' - '+new Date(x.at).toLocaleString()}),h('div',{text:'Offered to merchant: '+(x.merchantName||'none')+' - send to: '+x.details}),h('span',{class:'tag',text:x.status})];
+      if(x.status==='pending'){k.push(n);k.push(h('div',{class:'row'},[h('button',{class:'ok',text:'I have paid this',on:function(){dec('paid')}}),h('button',{class:'no',text:'Reject',on:function(){dec('rejected')}})]))}
+      app.appendChild(h('div',{class:'card'},k));
+    });
+  }
+  if(tab==='market'){
+    app.appendChild(h('h2',{text:'Orders in dispute'}));
+    if(!D.disputes.length)app.appendChild(h('p',{class:'mute',text:'No disputes.'}));
+    D.disputes.forEach(function(o){
+      function act(x){api('/api/admin/morder',{id:o.id,action:x}).then(load).catch(function(e){alert(e.message)})}
+      app.appendChild(h('div',{class:'card'},[h('b',{text:o.title+' - $'+o.price}),h('div',{class:'mute',text:'Buyer '+o.buyerEmail+' vs seller '+o.sellerEmail}),h('pre',{text:'Buyer note: '+(o.note||'-')+'\nDelivered: '+(o.delivery||'-')+'\nDispute: '+(o.dispute||'-')}),
+        h('div',{class:'row'},[h('button',{class:'ok',text:'Release to seller',on:function(){act('release')}}),h('button',{class:'no',text:'Refund buyer',on:function(){act('refund')}})])]));
+    });
+    app.appendChild(h('h2',{text:'Service listings'}));
+    var G=D.gigs.slice().sort(function(a,b){return (a.status==='pending'?0:1)-(b.status==='pending'?0:1)||b.at-a.at});
+    if(!G.length)app.appendChild(h('p',{class:'mute',text:'No services listed yet.'}));
+    G.forEach(function(g){
+      function dec(st){api('/api/admin/gig',{id:g.id,status:st}).then(load).catch(function(e){alert(e.message)})}
+      var k=[h('b',{text:g.title+' - $'+g.price+' - '+g.days+' days'}),h('div',{class:'mute',text:g.category+' - '+g.email}),h('pre',{text:g.desc}),h('span',{class:'tag',text:g.status})];
+      k.push(h('div',{class:'row'},[h('button',{class:'ok',text:'Approve',on:function(){dec('approved')}}),h('button',{class:'no',text:'Reject',on:function(){dec('rejected')}})]));
+      app.appendChild(h('div',{class:'card'},k));
+    });
+  }
+  if(tab==='reports'){
+    if(!D.reports.length)app.appendChild(h('p',{class:'mute',text:'No reports. The community is quiet.'}));
+    D.reports.forEach(function(x){
+      function mod(b){api('/api/admin/mod',b).then(load).catch(function(e){alert(e.message)})}
+      var btn=[];if(x.type==='post')btn.push(h('button',{class:'no',text:'Remove post',on:function(){mod({action:'delpost',id:x.target})}}));
+      if(x.type==='msg')btn.push(h('button',{class:'no',text:'Remove message',on:function(){var p=x.target.split(':');mod({action:'delmsg',group:p[0],at:p[1]})}}));
+      if(x.author)btn.push(h('button',{text:'Pause this user',on:function(){mod({action:'mute',uid:x.author,on:true})}}));
+      btn.push(h('button',{class:'ok',text:'Dismiss',on:function(){mod({action:'dismiss',id:x.id})}}));
+      app.appendChild(h('div',{class:'card'},[h('b',{text:(x.type==='post'?'Reported post':x.type==='msg'?'Reported chat message':'Reported user')+' - '+(x.authorEmail||'unknown')}),h('div',{class:'mute',text:'Reported by '+(x.by||'?')+' - '+new Date(x.at).toLocaleString()}),x.text?h('pre',{text:x.text}):h('div',{}),h('div',{class:'row'},btn)]));
+    });
+  }
+  if(tab==='live'){
+    var t=h('input',{placeholder:'Title, e.g. Weekly Q and A: Web Design','aria-label':'Title'}),w=h('input',{type:'datetime-local','aria-label':'Date and time'}),ho=h('input',{placeholder:'Host, e.g. Kofi (instructor)','aria-label':'Host'}),l=h('input',{placeholder:'Join link (https://...)','aria-label':'Link'}),ds=h('textarea',{rows:'2',placeholder:'What will you discuss?','aria-label':'Description'});
+    app.appendChild(h('div',{class:'card'},[h('b',{text:'Schedule a live discussion'}),t,w,ho,l,ds,h('button',{class:'pri',text:'Schedule',on:function(){api('/api/admin/live',{title:t.value,when:w.value,host:ho.value,link:l.value,desc:ds.value}).then(load).catch(function(e){alert(e.message)})}})]));
+    D.live.forEach(function(x){app.appendChild(h('div',{class:'card'},[h('b',{text:x.title}),h('div',{class:'mute',text:new Date(x.when).toLocaleString()+' - '+x.rsvp.length+' going - '+(x.host||'')}),h('div',{class:'row'},[h('button',{class:'no',text:'Delete',on:function(){api('/api/admin/live',{id:x.id,del:true}).then(load)}})])]))});
+  }
+  if(tab==='deposits'){
+    var O=D.deposits.slice().sort(function(a,b){return (a.status==='submitted'?0:1)-(b.status==='submitted'?0:1)||b.at-a.at});
+    if(!O.length)app.appendChild(h('p',{class:'mute',text:'No deposits yet.'}));
+    O.forEach(function(o){
+      var n=h('input',{placeholder:'Note to learner (optional)','aria-label':'Note'});
+      function dec(st){api('/api/admin/deposit',{code:o.code,status:st,note:n.value}).then(load).catch(function(e){alert(e.message)})}
+      var k=[h('b',{text:o.code+' - $'+o.amount+(o.ghs?' = GH\u00a2'+o.ghs.toFixed(2)+' at '+o.rate:'')}),h('div',{class:'mute',text:o.email+' - '+new Date(o.at).toLocaleString()}),h('div',{text:'Sent to merchant: '+(o.merchantName||'none')}),h('div',{text:'Payment reference: '+(o.ref||'not sent yet')}),h('span',{class:'tag',text:o.status})];
+      if(o.status==='submitted'||o.status==='awaiting'){k.push(n);k.push(h('div',{class:'row'},[h('button',{class:'ok',text:'Approve and credit wallet',on:function(){if(confirm('Confirm the merchant received $'+o.amount+'?'))dec('approved')}}),h('button',{class:'no',text:'Reject',on:function(){dec('rejected')}})]))}
+      app.appendChild(h('div',{class:'card'},k));
+    });
+  }
+  if(tab==='practicals'){
+    var L=D.practicals.slice().sort(function(a,b){return (a.review?1:0)-(b.review?1:0)});
+    if(!L.length)app.appendChild(h('p',{class:'mute',text:'No practicals submitted yet.'}));
+    L.forEach(function(x){
+      var f=h('textarea',{rows:'2',placeholder:'Feedback for the learner (optional)','aria-label':'Feedback'});if(x.review)f.value=x.review.feedback||'';
+      function rev(st){api('/api/admin/review',{uid:x.uid,key:x.key,status:st,feedback:f.value}).then(load).catch(function(e){alert(e.message)})}
+      app.appendChild(h('div',{class:'card'},[h('b',{text:title(x.key)}),h('div',{class:'mute',text:x.email}),h('pre',{text:x.text}),f,
+        h('div',{class:'row'},[h('button',{class:'ok',text:'Approve',on:function(){rev('approved')}}),h('button',{class:'no',text:'Request revision',on:function(){rev('revise')}}),x.review?h('span',{class:'tag',text:x.review.status==='approved'?'Approved':'Revision requested'}):h('span',{class:'tag',text:'Pending'})])]));
+    });
+  }
+  if(tab==='bookings'){
+    if(!D.requests.length)app.appendChild(h('p',{class:'mute',text:'No booking requests yet.'}));
+    D.requests.sort(function(a,b){return b.at-a.at}).forEach(function(x){app.appendChild(h('div',{class:'card'},[h('b',{text:x.service+' - '+x.option}),h('div',{class:'mute',text:(x.email||'')+' - '+new Date(x.at).toLocaleString()})]))});
+  }
+  if(tab==='learners'){
+    D.users.forEach(function(u){app.appendChild(h('div',{class:'card'},[h('b',{text:u.email}),h('div',{class:'mute',text:'Courses: '+(u.owned.length?u.owned.map(function(i){return (N[i]||i)+' (level '+Math.min(4,(u.prog[i]||0)+1)+' of 4)'}).join(', '):'none yet')}),h('div',{class:'mute',text:(u.merchant?'MERCHANT - ':'')+'Verified portfolio courses: '+((u.verified||[]).map(function(i){return N[i]||i}).join(', ')||'none')}),h('div',{class:'row'},[h('button',{text:u.merchant?'Remove merchant':'Make merchant',on:function(){api('/api/admin/merchant',{uid:u.id,on:!u.merchant}).then(load).catch(function(e){alert(e.message)})}}),h('button',{text:u.pro?'Remove professional badge':'Make professional mentor',on:function(){api('/api/admin/mod',{action:'pro',uid:u.id,on:!u.pro}).then(load)}}),h('button',{text:u.muted?'Unpause community':'Pause community access',on:function(){api('/api/admin/mod',{action:'mute',uid:u.id,on:!u.muted}).then(load)}}),h('button',{text:'Make password reset code',on:function(){api('/api/admin/resetcode',{uid:u.id}).then(function(d){alert('Give this code to '+u.email+' (valid 24 hours): '+d.code)}).catch(function(e){alert(e.message)})}})])]))});
+  }
+}
+if(tok)load();else login();
+</script></body></html>

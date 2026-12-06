@@ -1,0 +1,26 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Portfolio - learnOVA</title>
+<style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1622;color:#f1f7ff;font-family:system-ui,sans-serif;line-height:1.55}
+.w{max-width:680px;margin:0 auto;padding:22px 18px 60px}h1{font-size:30px;margin:6px 0 2px;letter-spacing:-.5px}.m{color:#8ea6bf}
+.c{background:#132337;border-radius:20px;padding:16px;margin:12px 0}.t{display:inline-block;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:700;background:#0c3a63;color:#33aefd;margin:3px 4px 3px 0}
+.ok{background:#1f4a33;color:#6ee09a}a{color:#33aefd}h2{font-size:18px;margin:26px 0 8px}</style></head><body><div class="w" id="app"><p class="m">Loading...</p></div>
+<script>
+var N={'1': 'Web Design Basics', '2': 'Python and Bug Fixing', '3': 'Digital and Affiliate Marketing', '4': 'Freelancing 101', '5': 'Trading and Crypto', '6': 'AI Tools and Prompt Engineering', '7': 'Smarter Bet Slips: Managing Risk', '11': 'Business Administration', '12': 'Safety and Security', '13': 'Excel for Work', '14': 'Content Creation and Design', '15': 'Selling Online and Network Marketing', '16': 'Financial Literacy', '21': 'Master French', '22': 'Master Chinese'};
+var app=document.getElementById('app');
+function h(t,a,k){var e=document.createElement(t);for(var x in a||{}){if(x==='text')e.textContent=a[x];else e.setAttribute(x,a[x])}(k||[]).forEach(function(c){if(c)e.appendChild(c)});return e}
+fetch('/api/portfolio/public',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:new URLSearchParams(location.search).get('u')})})
+.then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error);return j})})
+.then(function(p){
+  document.title=p.name+' - Portfolio';app.textContent='';
+  app.appendChild(h('h1',{text:p.name}));
+  if(p.headline)app.appendChild(h('div',{class:'m',text:p.headline}));
+  if(p.open)app.appendChild(h('div',{style:'margin-top:10px'},[h('span',{class:'t ok',text:'Open to work'})]));
+  if(p.bio)app.appendChild(h('p',{text:p.bio}));
+  app.appendChild(h('h2',{text:'Completed on learnOVA'}));app.appendChild(h('p',{class:'m',text:'Verified means every practical in the course was reviewed and approved by the learnOVA team.'}));
+  app.appendChild(h('div',{},p.completed.map(function(i){return h('span',{class:'t'+((p.verified||[]).indexOf(i)>-1?' ok':''),text:(N[i]||'Course')+((p.verified||[]).indexOf(i)>-1?' - Verified by learnOVA':' - completed all 4 levels')})})));
+  if(p.skills)app.appendChild(h('div',{style:'margin-top:8px'},p.skills.split(',').map(function(s){return s.trim()?h('span',{class:'t',text:s.trim()}):null})));
+  app.appendChild(h('h2',{text:'Projects'}));
+  if(!p.items.length)app.appendChild(h('p',{class:'m',text:'No projects added yet.'}));
+  p.items.forEach(function(i){app.appendChild(h('div',{class:'c'},[h('b',{text:i.title}),h('p',{text:i.desc}),i.link?h('a',{href:i.link,target:'_blank',rel:'noopener nofollow',text:'View the work'}):null]))});
+  if(p.contact){app.appendChild(h('h2',{text:'Contact'}));app.appendChild(h('p',{text:p.contact}))}
+}).catch(function(e){app.textContent='';app.appendChild(h('p',{class:'m',text:e.message}))});
+</script></body></html>
