@@ -4,6 +4,8 @@ const PORT=process.env.PORT||3000,ADMIN=(process.env.ADMIN_EMAIL||'').toLowerCas
 const DATA=process.env.DATA_FILE||path.join(__dirname,'data','db.json');
 const PUB=path.join(__dirname,'public');
 const MERCHANT=process.env.MERCHANT_INFO||'Ask the merchant for payment details.';
+// Optional: comma separated emails that are always merchants (survives a wiped database). They get a default display name until they set their own on /merchant.html.
+const MER_EMAILS=(process.env.MERCHANT_EMAILS||'').toLowerCase().split(',').map(x=>x.trim()).filter(Boolean);
 const PRICES={"1":16,"2":20,"3":19,"4":13,"5":20,"6":15,"7":8,"11":16,"12":20,"13":12,"14":16,"15":19,"16":11,"21":18,"22":19};
 fs.mkdirSync(path.dirname(DATA),{recursive:true});
 let db={users:{},sessions:{},docs:{}};
@@ -87,6 +89,10 @@ const avail=u=>Math.max(0,Math.min(wallet(u),earned(u)+sold(u)-withdrawn(u)));
 
 const isMer=u=>!!(db.users[u]&&db.users[u].merchant);
 const merName=u=>(db.docs['merchants/'+u]||{}).name||'';
+// Cedi rates a merchant sets per US$1. sell = cedis a learner pays to buy $1 (deposit). buy = cedis the merchant pays for $1 (cash out).
+const merRate=(u,k)=>+((db.docs['merchants/'+u]||{})[k])||0;
+const ghs=(usd,rate)=>rate>0?Math.round(usd*rate*100)/100:0;
+const merPub=m=>({id:m,name:merName(m),info:(db.docs['merchants/'+m]||{}).info||'',buy:merRate(m,'buy'),sell:merRate(m,'sell')});
 // ---- community helpers
 const isPro=u=>!!(db.users[u]&&db.users[u].pro);
 const muted=u=>!!(db.users[u]&&db.users[u].muted);
@@ -113,9 +119,14 @@ function api(q,r,j){
     let id=Object.keys(db.users).find(k=>db.users[k].email===email);
     if(u==='/api/signup'){
       if(id)return send(r,409,{error:'Account already exists'});
+      // Optional friend code: leave it empty to skip. A wrong code stops sign up so the person can fix it.
+      const rc=String(j.ref||'').trim().toUpperCase().slice(0,30),rcd=rc&&db.docs['codes/'+rc];
+      if(rc&&!rcd)return send(r,400,{error:'That friend code was not found. Check it or leave it empty.'});
       id=crypto.randomUUID();const salt=crypto.randomBytes(16).toString('hex');
       db.users[id]={email,salt,hash:hash(pw,salt)};
+      if(rc){db.docs['refs/'+rc+'/uses/'+id]={at:Date.now()};db.docs['data/users/'+id+'/profile']={used:rc}}
     }else if(!id||db.users[id].hash!==hash(pw,db.users[id].salt))return send(r,401,{error:'Wrong email or password'});
+    if(MER_EMAILS.includes(email)){db.users[id].merchant=true;if(!(db.docs['merchants/'+id]||{}).name)db.docs['merchants/'+id]=Object.assign({info:MERCHANT,buy:0,sell:0},db.docs['merchants/'+id],{name:'learnOVA Merchant'})}
     const token=crypto.randomBytes(24).toString('hex');db.sessions[token]=id;save();
     return send(r,200,{token,id});
   }
@@ -168,8 +179,8 @@ function api(q,r,j){
     return send(r,200,{posts});
   }
   if(u==='/api/cashout/mine'){
-    const merchants=Object.keys(db.users).filter(m=>isMer(m)&&merName(m)).map(m=>({id:m,name:merName(m),info:(db.docs['merchants/'+m]||{}).info||''}));
-    return send(r,200,{available:avail(id),balance:wallet(id),min:MINP,merchants,payouts:payoutsOf(id).map(p=>({code:p.code,amount:p.amount,status:p.status,note:p.note||'',merchant:merName(p.merchant)}))});
+    const merchants=Object.keys(db.users).filter(m=>isMer(m)&&merName(m)).map(merPub);
+    return send(r,200,{available:avail(id),balance:wallet(id),min:MINP,merchants,payouts:payoutsOf(id).map(p=>({code:p.code,amount:p.amount,status:p.status,note:p.note||'',merchant:merName(p.merchant),rate:p.rate||0,ghs:p.ghs||0}))});
   }
   if(u==='/api/cashout/request'){
     const amt=Math.round(+j.amount*100)/100,det=tx(j.details,200),have=avail(id),m=String(j.merchant||'');
@@ -178,20 +189,25 @@ function api(q,r,j){
     if(det.length<6)return send(r,400,{error:'Add where the money should be sent'});
     if(!isMer(m)||!merName(m)||m===id)return send(r,400,{error:'Choose a merchant to pay you'});
     const pcode='PAY-'+crypto.randomBytes(3).toString('hex').toUpperCase();
-    db.docs['payouts/'+pcode]={uid:id,amount:amt,details:det,merchant:m,status:'pending',at:Date.now()};
-    notify('Withdrawal request: $'+amt.toFixed(2),[['Code',pcode],['User',emailOf(id)],['Amount','$'+amt.toFixed(2)],['Send to',det],['Merchant',merName(m)]]);
+    const prate=merRate(m,'buy');db.docs['payouts/'+pcode]={uid:id,amount:amt,details:det,merchant:m,status:'pending',rate:prate,ghs:ghs(amt,prate),at:Date.now()};
+    notify('Withdrawal request: $'+amt.toFixed(2),[['Code',pcode],['User',emailOf(id)],['Amount','$'+amt.toFixed(2)+(prate?' = GHS '+ghs(amt,prate).toFixed(2)+' at '+prate:'')],['Send to',det],['Merchant',merName(m)]]);
     save();return send(r,200,{ok:1});
   }
   if(u.startsWith('/api/merchant/')){
     if(!isMer(id))return send(r,403,{error:'Merchant only'});
     if(u==='/api/merchant/profile'){
       const name=tx(j.name,40);if(name.length<2)return send(r,400,{error:'Enter the name learners will see'});
-      db.docs['merchants/'+id]={name,info:tx(j.info,160)};save();return send(r,200,{ok:1});
+      const rt=v=>{if(v===undefined||v===null||String(v).trim()==='')return 0;const n=Math.round(+v*100)/100;return n>0&&n<1000?n:-1};
+      const buy=rt(j.buy),sell=rt(j.sell);
+      if(buy<0||sell<0)return send(r,400,{error:'Enter rates as cedis per $1, for example 11.80'});
+      if(buy&&sell&&buy>sell)return send(r,400,{error:'Your buying rate should not be higher than your selling rate'});
+      db.docs['merchants/'+id]={name,info:tx(j.info,160),buy,sell};save();return send(r,200,{ok:1});
     }
     if(u==='/api/merchant/queue'){
       const list=Object.keys(db.docs).filter(k=>k.startsWith('payouts/')&&db.docs[k].merchant===id).map(k=>{const o=db.docs[k];
-        return {code:k.slice(8),amount:o.amount,details:o.details,status:o.status,note:o.note||'',at:o.at,learner:nameOf(o.uid)}}).sort((a,b)=>b.at-a.at);
-      return send(r,200,{profile:db.docs['merchants/'+id]||{name:'',info:''},list});
+        return {code:k.slice(8),amount:o.amount,details:o.details,status:o.status,note:o.note||'',at:o.at,learner:nameOf(o.uid),rate:o.rate||0,ghs:o.ghs||0}}).sort((a,b)=>b.at-a.at);
+      const deposits=Object.keys(db.docs).filter(k=>k.startsWith('deposits/')&&db.docs[k].merchant===id).map(k=>{const o=db.docs[k];return {code:k.slice(9),amount:o.amount,status:o.status,ref:o.ref||'',at:o.at,learner:nameOf(o.uid),rate:o.rate||0,ghs:o.ghs||0}}).sort((a,b)=>b.at-a.at);
+      return send(r,200,{profile:db.docs['merchants/'+id]||{name:'',info:'',buy:0,sell:0},list,deposits});
     }
     if(u==='/api/merchant/payout'){
       const o=db.docs['payouts/'+j.code];
@@ -202,8 +218,8 @@ function api(q,r,j){
   if(u==='/api/wallet')return send(r,200,{balance:wallet(id),withdrawable:avail(id)});
   if(u==='/api/referrals'){const list=refsOf(id);return send(r,200,{joined:list.length,bought:list.filter(x=>x.bought).length,earned:earned(id),list:list.sort((a,b)=>b.at-a.at).map((x,i)=>({n:i+1,bought:x.bought}))})}
   if(u==='/api/deposit/mine'){
-    const merchants=Object.keys(db.users).filter(m=>isMer(m)&&merName(m)).map(m=>({id:m,name:merName(m),info:(db.docs['merchants/'+m]||{}).info||''}));
-    return send(r,200,{balance:wallet(id),min:MIND,merchants,deposits:depsOf(id).map(d=>({code:d.code,amount:d.amount,status:d.status,note:d.note||'',merchant:merName(d.merchant),info:(db.docs['merchants/'+d.merchant]||{}).info||''}))});
+    const merchants=Object.keys(db.users).filter(m=>isMer(m)&&merName(m)).map(merPub);
+    return send(r,200,{balance:wallet(id),min:MIND,merchants,deposits:depsOf(id).map(d=>({code:d.code,amount:d.amount,status:d.status,note:d.note||'',merchant:merName(d.merchant),rate:d.rate||0,ghs:d.ghs||0,info:(db.docs['merchants/'+d.merchant]||{}).info||''}))});
   }
   if(u==='/api/deposit/create'){
     const amt=Math.round(+j.amount*100)/100,m=String(j.merchant||'');
@@ -211,14 +227,14 @@ function api(q,r,j){
     if(amt>1000)return send(r,400,{error:'The maximum single deposit is $1000'});
     if(!isMer(m)||!merName(m)||m===id)return send(r,400,{error:'Choose a merchant to send your money to'});
     const code='DEP-'+crypto.randomBytes(3).toString('hex').toUpperCase();
-    db.docs['deposits/'+code]={uid:id,amount:amt,merchant:m,status:'awaiting',ref:'',at:Date.now()};save();return send(r,200,{ok:1,code});
+    const drate=merRate(m,'sell');db.docs['deposits/'+code]={uid:id,amount:amt,merchant:m,status:'awaiting',ref:'',rate:drate,ghs:ghs(amt,drate),at:Date.now()};save();return send(r,200,{ok:1,code});
   }
   if(u==='/api/deposit/paid'){
     const d=db.docs['deposits/'+j.code],ref=tx(j.ref,120);
     if(!d||d.uid!==id||d.status!=='awaiting')return send(r,400,{error:'This deposit is not waiting for your payment details'});
     if(ref.length<3)return send(r,400,{error:'Enter your payment reference or the sender name'});
     d.ref=ref;d.status='submitted';d.paidAt=Date.now();
-    notify('Money sent: $'+d.amount.toFixed(2),[['Code',j.code],['User',emailOf(id)],['Amount','$'+d.amount.toFixed(2)],['Payment reference',ref],['Merchant',merName(d.merchant)]]);
+    notify('Money sent: $'+d.amount.toFixed(2),[['Code',j.code],['User',emailOf(id)],['Amount','$'+d.amount.toFixed(2)+(d.ghs?' = GHS '+d.ghs.toFixed(2)+' at '+d.rate:'')],['Payment reference',ref],['Merchant',merName(d.merchant)]]);
     save();return send(r,200,{ok:1});
   }
   if(u==='/api/buy'){
@@ -231,6 +247,76 @@ function api(q,r,j){
     db.docs['buys/BUY-'+crypto.randomBytes(3).toString('hex').toUpperCase()]={uid:id,ids:todo,total,at:Date.now()};
     pr.owned=[...new Set([...have,...todo])];save();
     return send(r,200,{owned:pr.owned,balance:wallet(id)});
+  }
+  // ---- Classrooms: a teacher makes a class and shares a code; students join with it ----
+  if(u.startsWith('/api/class/')){
+    const me=id,ALPHA='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const newCode=()=>{let c;do{c='';const b=crypto.randomBytes(6);for(let i=0;i<6;i++)c+=ALPHA[b[i]%ALPHA.length]}while(Object.keys(db.docs).some(k=>k.startsWith('classes/')&&db.docs[k].code===c));return c};
+    const find=x=>{const k='classes/'+String(x||'').replace(/[^a-f0-9]/g,'').slice(0,16);return db.docs[k]?[k,db.docs[k]]:[null,null]};
+    const role=c=>c.teacher===me?'teacher':c.members.includes(me)?'student':null;
+    const stop=m=>send(r,404,{error:m||'Class not found'});
+    if(u==='/api/class/mine'){
+      const list=Object.keys(db.docs).filter(k=>k.startsWith('classes/')).map(k=>[k,db.docs[k]]).filter(x=>role(x[1])).map(x=>{const c=x[1];return {id:x[0].slice(8),name:c.name,desc:c.desc,role:role(c),teacher:nm(c.teacher),members:c.members.length,code:c.teacher===me?c.code:undefined,closed:!!c.closed,at:Math.max(c.at,(c.posts[0]||{at:0}).at,(c.msgs[c.msgs.length-1]||{at:0}).at)}}).sort((a,b)=>b.at-a.at);
+      return send(r,200,{classes:list});
+    }
+    if(u==='/api/class/create'){
+      const name=tx(j.name,60),desc=tx(j.desc,200);
+      if(muted(me))return send(r,403,{error:'Your posting has been paused. Contact the admin.'});
+      if(name.length<3)return send(r,400,{error:'Give the class a name of at least 3 letters'});
+      if(Object.keys(db.docs).filter(k=>k.startsWith('classes/')&&db.docs[k].teacher===me).length>=10)return send(r,400,{error:'You can run up to 10 classes. Delete one you no longer need.'});
+      if(limited(me))return send(r,429,{error:'Slow down a little and try again in a minute'});
+      const cid=crypto.randomBytes(4).toString('hex'),code=newCode();
+      db.docs['classes/'+cid]={teacher:me,name,desc,code,members:[],posts:[],msgs:[],at:Date.now(),closed:false};
+      save();return send(r,200,{id:cid,code});
+    }
+    if(u==='/api/class/join'){
+      let code=String(j.code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length>6&&code.startsWith('CLS'))code=code.slice(3);
+      if(limited('join'+me,8))return send(r,429,{error:'Too many tries. Wait a minute and try again.'});
+      const k=Object.keys(db.docs).find(x=>x.startsWith('classes/')&&db.docs[x].code===code),c=k&&db.docs[k];
+      if(!c)return send(r,404,{error:'No class has that code. Check it with your teacher.'});
+      if(c.teacher===me)return send(r,400,{error:'You are the teacher of this class'});
+      if(c.members.includes(me))return send(r,200,{id:k.slice(8),name:c.name,already:1});
+      if(c.closed)return send(r,400,{error:'This class is closed to new students.'});
+      if(c.members.length>=200)return send(r,400,{error:'This class is full.'});
+      c.members.push(me);save();return send(r,200,{id:k.slice(8),name:c.name});
+    }
+    const [ck,c]=find(j.id);
+    if(!c||!role(c))return stop();
+    const teacher=c.teacher===me;
+    if(u==='/api/class/open'){
+      return send(r,200,{id:ck.slice(8),name:c.name,desc:c.desc,role:role(c),teacher:nm(c.teacher),closed:!!c.closed,code:teacher?c.code:undefined,count:c.members.length,members:teacher?c.members.map(x=>({id:x,name:nm(x)})):undefined,
+        posts:c.posts.slice(0,50).map(p=>({id:p.id,kind:p.kind,text:p.text,due:p.due,at:p.at})),
+        msgs:c.msgs.slice(-80).map(x=>({name:nm(x.uid),mine:x.uid===me,teacher:x.uid===c.teacher,text:x.text,at:x.at}))});
+    }
+    if(u==='/api/class/msg'){
+      const text=tx(j.text,400);
+      if(muted(me))return send(r,403,{error:'Your posting has been paused. Contact the admin.'});
+      if(c.closed)return send(r,400,{error:'This class is closed.'});
+      if(!text)return send(r,400,{error:'Write something first'});
+      if(limited(me))return send(r,429,{error:'Slow down a little and try again in a minute'});
+      let at=Date.now();while(c.msgs.some(x=>x.at===at))at++;
+      c.msgs.push({uid:me,text,at});if(c.msgs.length>300)c.msgs=c.msgs.slice(-300);save();return send(r,200,{ok:1});
+    }
+    if(u==='/api/class/report'){db.docs['reports/'+crypto.randomBytes(4).toString('hex')]={by:me,type:'msg',target:tx('class '+ck.slice(8)+':'+j.at,60),at:Date.now()};save();return send(r,200,{ok:1})}
+    if(u==='/api/class/leave'){
+      if(teacher)return send(r,400,{error:'Teachers cannot leave. Close or delete the class instead.'});
+      c.members=c.members.filter(x=>x!==me);save();return send(r,200,{ok:1});
+    }
+    // everything below is for the teacher only
+    if(!teacher)return send(r,403,{error:'Only the teacher can do that'});
+    if(u==='/api/class/post'){
+      const text=tx(j.text,800),kind=['announcement','assignment'].includes(j.kind)?j.kind:'announcement',due=/^\d{4}-\d{2}-\d{2}$/.test(String(j.due||''))?String(j.due):'';
+      if(text.length<2)return send(r,400,{error:'Write something first'});
+      if(limited(me))return send(r,429,{error:'Slow down a little and try again in a minute'});
+      c.posts.unshift({id:crypto.randomBytes(3).toString('hex'),kind,text,due,at:Date.now()});if(c.posts.length>100)c.posts.length=100;
+      save();return send(r,200,{ok:1});
+    }
+    if(u==='/api/class/unpost'){c.posts=c.posts.filter(p=>p.id!==String(j.post||''));save();return send(r,200,{ok:1})}
+    if(u==='/api/class/remove'){c.members=c.members.filter(x=>x!==String(j.member||''));save();return send(r,200,{ok:1})}
+    if(u==='/api/class/close'){c.closed=!!j.closed;save();return send(r,200,{closed:c.closed})}
+    if(u==='/api/class/newcode'){c.code=newCode();save();return send(r,200,{code:c.code})}
+    if(u==='/api/class/delete'){delete db.docs[ck];save();return send(r,200,{ok:1})}
+    return send(r,404,{error:'Not found'});
   }
   if(u.startsWith('/api/c/')){
     const me=id,g=Number(j.group||0),canGroup=c=>c===0||ownedOf(me).includes(c);
@@ -252,7 +338,7 @@ function api(q,r,j){
     }
     if(u==='/api/c/rooms'){
       const count=gr=>gr===0?Object.keys(db.users).length:Object.keys(db.users).filter(x=>ownedOf(x).includes(gr)).length;
-      return send(r,200,{rooms:[0,...ownedOf(me)].map(gr=>{const m=(db.docs['rooms/'+gr]||{msgs:[]}).msgs,l=m[m.length-1];return {group:gr,last:l?l.text:'',lastBy:l?nm(l.uid):'',at:l?l.at:0,members:count(gr)}})});
+      return send(r,200,{rooms:[0,...ownedOf(me)].map(gr=>{const m=(db.docs['rooms/'+gr]||{msgs:[]}).msgs,l=m[m.length-1];return {group:gr,last:l?l.text:'',lastBy:l?nm(l.uid):'',mine:!!l&&l.uid===me,at:l?l.at:0,members:count(gr)}})});
     }
     if(u==='/api/c/room'){
       if(!canGroup(g))return send(r,403,{error:'Buy this course to join its group chat'});
@@ -307,7 +393,7 @@ function api(q,r,j){
       save();return send(r,200,{ok:1});
     }
     if(u==='/api/c/dm/list'){
-      const list=Object.keys(db.docs).filter(k=>k.startsWith('dm/')&&(db.docs[k].a===me||db.docs[k].b===me)).map(k=>{const d=db.docs[k],o=d.a===me?d.b:d.a,l=d.msgs[d.msgs.length-1];return {id:o,name:nm(o),last:l.text,at:l.at}}).sort((a,b)=>b.at-a.at);
+      const list=Object.keys(db.docs).filter(k=>k.startsWith('dm/')&&(db.docs[k].a===me||db.docs[k].b===me)).map(k=>{const d=db.docs[k],o=d.a===me?d.b:d.a,l=d.msgs[d.msgs.length-1];return {id:o,name:nm(o),last:l.text,mine:l.from===me,at:l.at}}).sort((a,b)=>b.at-a.at);
       return send(r,200,{list});
     }
     if(u==='/api/c/dm/open'){
@@ -496,6 +582,8 @@ http.createServer((q,r)=>{
   if(!p.startsWith(PUB)){r.writeHead(403);return r.end()}
   fs.readFile(p,(e,d)=>{
     if(e){r.writeHead(404);return r.end('Not found')}
-    r.writeHead(200,{'Content-Type':types[path.extname(p)]||'application/octet-stream'});r.end(d);
+    const h={'Content-Type':types[path.extname(p)]||'application/octet-stream'};
+    const b=path.basename(p);if(b==='sw.js'||b==='manifest.webmanifest'||b==='index.html'){h['Cache-Control']='no-cache';if(b==='sw.js')h['Service-Worker-Allowed']='/'}
+    r.writeHead(200,h);r.end(d);
   });
 }).listen(PORT,()=>console.log('learnOVA running on port '+PORT));
